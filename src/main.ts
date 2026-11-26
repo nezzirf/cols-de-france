@@ -73,6 +73,11 @@ class App {
   private miniTimer = 0;
   private sound: Soundscape | null = null;
   private endButton: HTMLButtonElement | null = null;
+  private devicesBox: HTMLElement | null = null;
+  /** Récap ouvert par « Terminer », avant confirmation : la sortie est en pause et peut encore reprendre. */
+  private previewing = false;
+  /** Vrai quand la fin est confirmée depuis ce récap : on revient au menu sans en afficher un second. */
+  private endConfirmed = false;
   private cast: MediaStream | null = null;
   private pip: Window | null = null;
   private releaseLock: (() => void) | null = null;
@@ -418,6 +423,7 @@ class App {
     this.releaseLock = keepAwake(this.profile.screenOn);
     game.start();
     this.addEndButton();
+    this.addDevicesButton();
     if (import.meta.env.DEV) {
       (window as unknown as { __game: Game }).__game = game;
       (window as unknown as { __sound: Soundscape | null }).__sound = this.sound;
@@ -473,7 +479,7 @@ class App {
     this.root.innerHTML = '';
     let mini: MiniHud | PillHud;
     if (app.mode === 'partage') {
-      mini = new MiniHud(this.root, { placement: 'haut', steps, split: { onStop: () => this.game?.end() } });
+      mini = new MiniHud(this.root, { placement: 'haut', steps, split: { onStop: () => this.previewEnd() } });
     } else if (pill) {
       mini = pill;
       this.root.innerHTML = `<div class="screen"><div class="result">
@@ -484,7 +490,7 @@ class App {
       </div></div>`;
       const reopen = this.root.querySelector('[data-a="reopen"]') as HTMLButtonElement;
       reopen.addEventListener('click', () => void pill!.open().then(() => (reopen.hidden = true), () => {}));
-      this.root.querySelector('[data-a="stop"]')!.addEventListener('click', () => this.game?.end());
+      this.root.querySelector('[data-a="stop"]')!.addEventListener('click', () => this.previewEnd());
       // Fermer la pastille ne coupe pas la sortie : un bouton permet de la rouvrir.
       pill.onClosed = () => (reopen.hidden = false);
     } else if (pip) {
@@ -495,7 +501,7 @@ class App {
         <p>${workout ? `Ta séance « ${workout.name} » suit son cours` : 'Ta sortie suit son cours'} dans la petite fenêtre. Ouvre ton application en plein écran et glisse la barre en haut ou en bas de l'écran.</p>
         <button class="btn primary" data-a="stop">Terminer la sortie</button>
       </div></div>`;
-      this.root.querySelector('[data-a="stop"]')!.addEventListener('click', () => this.game?.end());
+      this.root.querySelector('[data-a="stop"]')!.addEventListener('click', () => this.previewEnd());
       pip.addEventListener('keydown', this.onKey);
       // Fermer la barre met fin à la sortie, comme Échap.
       pip.addEventListener('pagehide', () => {
@@ -539,6 +545,7 @@ class App {
     game.start();
     // L'écran partagé et la barre flottante ont déjà leur bouton ; avec la capture, il se pose sur la page.
     if (app.mode === 'capture') this.addEndButton();
+    this.addDevicesButton();
     if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;
   }
 
@@ -612,6 +619,7 @@ class App {
   };
 
   private onKey = (e: KeyboardEvent): void => {
+    if (this.previewing) return;
     if (!this.game) return;
     const free = this.world?.free ?? null;
     if (free) {
@@ -682,6 +690,52 @@ class App {
     }
   };
 
+  /** Pendant la sortie, un bouton permet de connecter la ceinture cardio ou une manette oubliée au départ. */
+  private addDevicesButton(): void {
+    const devices: { kind: 'hr' | 'play'; label: string }[] = [
+      { kind: 'hr', label: 'Ceinture cardio' },
+      { kind: 'play', label: 'Manette Zwift Play' },
+    ];
+    const box = document.createElement('div');
+    box.className = 'ride-devices';
+    const list = document.createElement('div');
+    list.className = 'ride-devices-list';
+    list.hidden = true;
+    const toggle = document.createElement('button');
+    toggle.textContent = 'Capteurs';
+    toggle.setAttribute('aria-expanded', 'false');
+    const show = (open: boolean): void => {
+      list.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      list.querySelectorAll('button').forEach((b, i) => {
+        const { kind } = devices[i];
+        b.dataset.on = String(kind === 'hr' ? this.hr !== null : this.play.length > 0);
+      });
+    };
+    const say = (text: string): void => {
+      if (this.mini) this.mini.toast(text);
+      else this.hud?.toast(text);
+    };
+    for (const { kind, label } of devices) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.addEventListener('click', () => {
+        show(false);
+        // La fenêtre de choix du navigateur exige que la demande parte directement de cet appui.
+        void this.connect(kind).then(say, (err) => say(err instanceof Error ? err.message : String(err)));
+      });
+      list.appendChild(button);
+    }
+    // Le bouton garde le clavier pour la sortie : sans cela, Entrée ou Espace le réactiveraient.
+    toggle.addEventListener('click', () => {
+      show(list.hidden === true);
+      toggle.blur();
+    });
+    box.append(list, toggle);
+    this.root.appendChild(box);
+    this.devicesBox = box;
+  }
+
   /**
    * Bouton pour finir la sortie : un premier appui demande confirmation, le second termine et ouvre le récap.
    * Il évite qu'un appui involontaire, sur une tablette surtout, mette fin à la séance.
@@ -703,10 +757,46 @@ class App {
         return;
       }
       clearTimeout(timer);
-      this.game?.end();
+      delete button.dataset.confirm;
+      button.textContent = label;
+      this.previewEnd();
     });
     this.root.appendChild(button);
     this.endButton = button;
+  }
+
+  /**
+   * « Terminer » met la sortie en pause et montre son récap, avec de quoi annuler : rien n'est encore inscrit à
+   * l'historique, et un appui par erreur ne coûte rien.
+   */
+  private previewEnd(): void {
+    const game = this.game;
+    if (!game || this.previewing) return;
+    this.previewing = true;
+    const wasPaused = game.currentSnapshot().paused;
+    if (!wasPaused) game.togglePause();
+    const buttons = [this.endButton, this.devicesBox];
+    for (const b of buttons) if (b) b.hidden = true;
+    const workout = this.rideInfo?.workout ?? null;
+    showRecap(this.root, {
+      name: this.rideInfo?.name ?? 'Sortie libre',
+      lapStarts: lapStartsOf(workout),
+      summary: game.currentSummary(),
+      ftp: this.profile.ftp,
+      previousBests: personalBests(loadHistory()),
+      onApplyFtp: (ftp) => this.applyFtp(ftp),
+      menuLabel: 'Terminer et revenir au menu',
+      onMenu: () => {
+        this.previewing = false;
+        this.endConfirmed = true;
+        game.end();
+      },
+      onCancel: () => {
+        this.previewing = false;
+        for (const b of buttons) if (b) b.hidden = false;
+        if (!wasPaused) game.togglePause();
+      },
+    });
   }
 
   private showResult(name: string, s: RideSummary): void {
@@ -714,12 +804,19 @@ class App {
     this.sound = null;
     this.endButton?.remove();
     this.endButton = null;
+    this.devicesBox?.remove();
+    this.devicesBox = null;
     // La sortie entre dans l'historique et n'est plus « interrompue » : le récap compare aux records d'avant.
     const before = personalBests(loadHistory());
     const lapStarts = lapStartsOf(this.rideInfo?.workout ?? null);
     addRide({ name, routeId: this.rideInfo?.routeId ?? null, startedAt: s.startedAt, elapsedS: s.elapsedS, distanceKm: s.distanceKm, samples: s.samples, stats: s.stats, lapStarts });
     clearInProgress();
     this.rideInfo = null;
+    if (this.endConfirmed) {
+      this.endConfirmed = false;
+      void this.quit();
+      return;
+    }
     showRecap(this.root, {
       name,
       lapStarts,
@@ -732,10 +829,13 @@ class App {
   }
 
   private async quit(): Promise<void> {
+    this.previewing = false;
     this.sound?.dispose();
     this.sound = null;
     this.endButton?.remove();
     this.endButton = null;
+    this.devicesBox?.remove();
+    this.devicesBox = null;
     window.removeEventListener('keydown', this.onKey);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);

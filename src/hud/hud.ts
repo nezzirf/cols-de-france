@@ -272,6 +272,8 @@ export class Hud {
       </div>
       <canvas aria-label="Déroulé de la séance"></canvas>`;
     this.el.appendChild(box);
+    // En séance, les métriques montent en haut et le déroulé prend leur place en bas.
+    this.el.classList.add('hud-training');
     this.workout = {
       steps,
       chart: box.querySelector('canvas')!,

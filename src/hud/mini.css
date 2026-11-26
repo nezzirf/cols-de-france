@@ -229,6 +229,10 @@
   bottom: 88px;
 }
 
+.mini:has(.mini-bottom) ~ .ride-devices {
+  bottom: 140px;
+}
+
 @media (max-width: 760px) {
   .mini-bar {
     flex-wrap: wrap;

@@ -661,8 +661,13 @@ export class Game {
   private finish(): void {
     this.finished = true;
     this.stop();
+    this.onFinish(this.currentSummary());
+  }
+
+  /** Le résumé de la sortie telle qu'elle est, sans la terminer : pour le récap qu'on peut encore annuler. */
+  currentSummary(): RideSummary {
     const covered = this.traveledM(this.distanceM);
-    const summary: RideSummary = {
+    return {
       elapsedS: this.elapsedS,
       distanceKm: covered / 1000,
       avgSpeedKmh: this.elapsedS > 0 ? (covered / this.elapsedS) * 3.6 : 0,
@@ -673,7 +678,6 @@ export class Game {
       stats: rideStats(this.samples, this.ftp),
       startedAt: this.startedAt || Date.now(),
     };
-    this.onFinish(summary);
   }
 
   private frame(time: number): void {

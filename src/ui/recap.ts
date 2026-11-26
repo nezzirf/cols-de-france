@@ -20,6 +20,8 @@ export interface RecapOptions {
   onMenu(): void;
   /** Texte du bouton de retour. */
   menuLabel?: string;
+  /** Présent tant que la sortie n'est pas terminée : un bouton referme le récap et y retourne. */
+  onCancel?(): void;
   /** Débuts des paliers de la séance, en secondes : le fichier enregistré a un tour par palier. */
   lapStarts?: number[];
 }
@@ -41,7 +43,7 @@ function dateLabel(ms: number): string {
 
 const windowLabel = (s: number): string => (s < 60 ? `${s} s` : `${s / 60} min`);
 
-export function showRecap(root: HTMLElement, { name, summary, ftp, previousBests, onApplyFtp, onMenu, menuLabel, lapStarts }: RecapOptions): void {
+export function showRecap(root: HTMLElement, { name, summary, ftp, previousBests, onApplyFtp, onMenu, menuLabel, lapStarts, onCancel }: RecapOptions): void {
   const { stats, samples } = summary;
   const screen = document.createElement('div');
   screen.className = 'screen over';
@@ -113,6 +115,7 @@ export function showRecap(root: HTMLElement, { name, summary, ftp, previousBests
     ${zones}
     ${segs}
     <div class="recap-actions">
+      ${onCancel ? '<button class="btn" data-a="cancel">Annuler et reprendre la sortie</button>' : ''}
       <button class="btn primary" data-a="save" ${saveable ? '' : 'disabled'}>Enregistrer la sortie</button>
       <button class="btn" data-a="share" hidden>Envoyer vers une autre application</button>
       <button class="btn recap-menu" data-a="menu">${menuLabel ?? 'Retour au menu'}</button>
@@ -159,4 +162,8 @@ export function showRecap(root: HTMLElement, { name, summary, ftp, previousBests
     apply.disabled = true;
   });
   q('[data-a="menu"]').addEventListener('click', onMenu);
+  screen.querySelector('[data-a="cancel"]')?.addEventListener('click', () => {
+    screen.remove();
+    onCancel?.();
+  });
 }

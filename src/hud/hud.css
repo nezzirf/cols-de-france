@@ -506,6 +506,24 @@ body {
   }
 }
 
+/* En séance : métriques tout en haut au centre, déroulé de la séance en bas. Sur un téléphone, il n'y a pas la place. */
+@media (min-width: 721px) {
+  .hud.hud-training .hud-center {
+    top: 12px;
+    bottom: auto;
+  }
+
+  .hud.hud-training .hud-workout {
+    bottom: 16px;
+  }
+}
+
+@media (min-width: 721px) and (max-width: 1180px) {
+  .hud.hud-training .hud-toast {
+    bottom: 100px;
+  }
+}
+
 /* Écrans de menu */
 .screen {
   position: fixed;
