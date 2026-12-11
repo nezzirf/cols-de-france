@@ -206,6 +206,31 @@ describe('séance guidée', () => {
     expect(log.targets.at(-1)).toBe(161);
   });
 
+  it('passe au bloc suivant et revient au précédent', async () => {
+    await pedal(10);
+    game.skipStep(1);
+    expect(game.currentSnapshot().workout?.free).toBe(true);
+    await pedal(3);
+    game.skipStep(1);
+    await pedal(2);
+    expect(game.currentSnapshot().workout?.free).toBe(false);
+    expect(log.targets.at(-1)).toBe(160);
+    game.skipStep(-1);
+    expect(game.currentSnapshot().workout?.free).toBe(true);
+    // Un tour par bloc réellement roulé : le premier, l'effort libre, le dernier, puis l'effort libre refait.
+    expect(game.currentSummary().lapStarts).toHaveLength(4);
+  });
+
+  it('donne les moyennes du bloc en cours, remises à zéro au bloc suivant', async () => {
+    await pedal(5, 200);
+    expect(Math.round(game.currentSnapshot().block!.powerW)).toBeGreaterThan(150);
+    expect(Math.round(game.currentSnapshot().block!.cadenceRpm)).toBe(88);
+    game.skipStep(1);
+    expect(game.currentSnapshot().block!.powerW).toBe(0);
+    await pedal(3, 300);
+    expect(Math.round(game.currentSnapshot().block!.powerW)).toBeGreaterThan(250);
+  });
+
   it("permet les vitesses et le verrouillage pendant l'effort libre, puis reprend l'ERG", async () => {
     await pedal(65);
     expect(game.currentSnapshot().workout?.free).toBe(true);

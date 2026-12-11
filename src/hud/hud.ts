@@ -33,12 +33,14 @@ export function formatGap(gapS: number): string {
 const fr1 = (v: number): string => v.toFixed(1).replace('.', ',');
 
 function metric(label: string, unit: string, id: string, cls = ''): string {
-  return `<div class="metric ${cls}"><span class="metric-value" data-m="${id}">--</span><span class="metric-unit">${unit}</span><span class="metric-label">${label}</span></div>`;
+  return `<div class="metric ${cls}"><span class="metric-value" data-m="${id}">--</span><span class="metric-unit">${unit}</span><span class="metric-label">${label}</span><span class="metric-block" data-b="${id}" hidden></span></div>`;
 }
 
 export class Hud {
   readonly el: HTMLElement;
   private values = new Map<string, HTMLElement>();
+  /** Moyennes du bloc de séance, sous la vitesse, la puissance, la cadence et le cardio. */
+  private blockValues = new Map<string, HTMLElement>();
   private lastUpdate = 0;
   private toastTimer = 0;
   private profile: HTMLCanvasElement;
@@ -69,6 +71,9 @@ export class Hud {
   private ergStepShown = false;
   /** Verrouiller les watts, ou les monter et descendre d'un watt. */
   onLock: (action: 'toggle' | 'up' | 'down') => void = () => {};
+  /** Bloc de séance suivant (1) ou précédent (-1). */
+  onSkip: (direction: 1 | -1) => void = () => {};
+  private skipButtons: HTMLElement[];
 
   constructor(
     parent: HTMLElement,
@@ -115,6 +120,8 @@ export class Hud {
       <div class="hud-hint" data-r="hint" hidden></div>
       <div class="hud-pause" data-r="pause" hidden>Pause</div>
       <div class="hud-lock" data-r="lockBox">
+        <button class="hud-skip" data-r="skipPrev" aria-label="Revenir au bloc précédent" hidden>◀ Bloc</button>
+        <button class="hud-skip" data-r="skipNext" aria-label="Passer au bloc suivant" hidden>Bloc ▶</button>
         <button class="hud-lock-step" data-r="lockDown" aria-label="Descendre d'un watt" hidden>−1 W</button>
         <button class="hud-lock-main" data-r="lock">Verrouiller les watts</button>
         <button class="hud-lock-step" data-r="lockUp" aria-label="Monter d'un watt" hidden>+1 W</button>
@@ -146,12 +153,16 @@ export class Hud {
     this.pause = q('pause');
     this.hint = q('hint');
     this.el.querySelectorAll<HTMLElement>('[data-m]').forEach((e) => this.values.set(e.dataset.m!, e));
+    this.el.querySelectorAll<HTMLElement>('[data-b]').forEach((e) => this.blockValues.set(e.dataset.b!, e));
     this.lockBox = q('lockBox');
     this.lockMain = q('lock');
     this.lockSteps = [q('lockDown'), q('lockUp')];
     this.lockMain.addEventListener('click', () => this.onLock('toggle'));
     q('lockDown').addEventListener('click', () => this.onLock('down'));
     q('lockUp').addEventListener('click', () => this.onLock('up'));
+    this.skipButtons = [q('skipPrev'), q('skipNext')];
+    q('skipPrev').addEventListener('click', () => this.onSkip(-1));
+    q('skipNext').addEventListener('click', () => this.onSkip(1));
   }
 
   /** Faux seulement quand le HUD n'a aucune commande de puissance à montrer. */
@@ -216,10 +227,32 @@ export class Hud {
     else delete power.dataset.zone;
     this.renderPeloton(s);
     this.showLock(s.lockedW, s.workout !== null && !s.workout.free);
+    this.showBlock(s);
+    const training = s.workout !== null;
+    if (this.lockBox.dataset.training !== String(training)) {
+      this.lockBox.dataset.training = String(training);
+      for (const b of this.skipButtons) b.hidden = !training;
+    }
     if (this.workout && s.workout) {
       this.workout.target.textContent = s.workout.free ? 'Libre' : String(s.workout.targetW);
       this.workout.left.textContent = formatTime(Math.ceil(s.workout.stepLeftS));
       drawWorkout(this.workout.chart, this.workout.steps, { elapsedS: s.workout.elapsedS, line: 'rgba(255,255,255,0.5)' });
+    }
+  }
+
+  private showBlock(s: RideSnapshot): void {
+    const b = s.block;
+    const texts: Record<string, string | null> = {
+      speed: b ? (b.speedKmh > 0 ? fr1(b.speedKmh) : '--') : null,
+      power: b ? (b.powerW > 0 ? String(Math.round(b.powerW)) : '--') : null,
+      cadence: b ? (b.cadenceRpm > 0 ? String(Math.round(b.cadenceRpm)) : '--') : null,
+      hr: b ? (b.heartRateBpm !== null ? String(Math.round(b.heartRateBpm)) : '--') : null,
+    };
+    for (const [id, e] of this.blockValues) {
+      const text = texts[id] ?? null;
+      e.hidden = text === null;
+      const label = text === null ? '' : `moy. bloc ${text}`;
+      if (e.textContent !== label) e.textContent = label;
     }
   }
 

@@ -225,6 +225,17 @@ body {
   color: var(--dim);
 }
 
+/* En séance : la moyenne du bloc en cours, sous chaque valeur. */
+.metric-block {
+  grid-column: 1 / 3;
+  margin-top: 1px;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
 /* Haut droite : pente et profil */
 .hud-right {
   right: 16px;
@@ -709,11 +720,28 @@ input:focus-visible {
   grid-area: main;
 }
 
-.hud-lock-step:first-child {
+/* En séance : changer de bloc, au-dessus des pas d'un watt. */
+.hud-lock[data-training='true'] {
+  grid-template-areas: 'prev next' 'down up' 'main main';
+}
+
+.hud-skip:first-child {
+  grid-area: prev;
+}
+
+.hud-skip:nth-child(2) {
+  grid-area: next;
+}
+
+.hud-skip[hidden] {
+  display: none;
+}
+
+.hud-lock-step[data-r='lockDown'] {
   grid-area: down;
 }
 
-.hud-lock-step:last-child {
+.hud-lock-step[data-r='lockUp'] {
   grid-area: up;
 }
 

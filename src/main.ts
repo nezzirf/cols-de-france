@@ -251,9 +251,13 @@ class App {
     else this.menu?.say(`Bouton reçu : vitesse ${direction === 'up' ? 'supérieure' : 'inférieure'}.`);
   }
 
-  /** Y verrouille les watts, les flèches haut et bas les règlent d'un watt ; seulement pendant une sortie. */
+  /** Y verrouille les watts, les flèches haut et bas les règlent d'un watt, gauche et droite changent de bloc ; seulement pendant une sortie. */
   private onZwiftAction(action: ZwiftAction): void {
-    if (!this.game || !this.actionGate.pass(action, performance.now())) return;
+    if (!this.game || this.previewing || !this.actionGate.pass(action, performance.now())) return;
+    if (action === 'prevStep' || action === 'nextStep') {
+      this.game.skipStep(action === 'nextStep' ? 1 : -1);
+      return;
+    }
     this.lockAction(action === 'lock' ? 'toggle' : action === 'powerUp' ? 'up' : 'down');
   }
 
@@ -294,7 +298,7 @@ class App {
     if (!saved) return;
     const summary = summaryFromSamples(saved.samples, this.profile.ftp, saved.state.startedAt);
     const before = personalBests(loadHistory());
-    const lapStarts = lapStartsOf(saved.workout);
+    const lapStarts = saved.state.lapStartsS ?? lapStartsOf(saved.workout);
     addRide({ name: saved.name, routeId: saved.routeId, startedAt: summary.startedAt, elapsedS: summary.elapsedS, distanceKm: summary.distanceKm, samples: summary.samples, stats: summary.stats, lapStarts });
     clearInProgress();
     this.showStandaloneRecap({
@@ -379,6 +383,7 @@ class App {
     this.root.innerHTML = '';
     const hud = new Hud(this.root, route);
     hud.onLock = (a) => this.lockAction(a);
+    hud.onSkip = (direction) => this.game?.skipStep(direction);
     hud.setLockAvailable(true);
     if (steps) hud.showWorkout(steps);
     hud.setConnection(trainer.label, trainer.state);
@@ -684,6 +689,12 @@ class App {
           this.game.jumpTo(this.game.distanceM - JUMP_M);
         }
         break;
+      case 'ArrowRight':
+        this.game.skipStep(1);
+        break;
+      case 'ArrowLeft':
+        this.game.skipStep(-1);
+        break;
       case 'Escape':
         void this.quit();
         break;
@@ -778,10 +789,11 @@ class App {
     const buttons = [this.endButton, this.devicesBox];
     for (const b of buttons) if (b) b.hidden = true;
     const workout = this.rideInfo?.workout ?? null;
+    const summary = game.currentSummary();
     showRecap(this.root, {
       name: this.rideInfo?.name ?? 'Sortie libre',
-      lapStarts: lapStartsOf(workout),
-      summary: game.currentSummary(),
+      lapStarts: summary.lapStarts ?? lapStartsOf(workout),
+      summary,
       ftp: this.profile.ftp,
       previousBests: personalBests(loadHistory()),
       onApplyFtp: (ftp) => this.applyFtp(ftp),
@@ -808,7 +820,7 @@ class App {
     this.devicesBox = null;
     // La sortie entre dans l'historique et n'est plus « interrompue » : le récap compare aux records d'avant.
     const before = personalBests(loadHistory());
-    const lapStarts = lapStartsOf(this.rideInfo?.workout ?? null);
+    const lapStarts = s.lapStarts ?? lapStartsOf(this.rideInfo?.workout ?? null);
     addRide({ name, routeId: this.rideInfo?.routeId ?? null, startedAt: s.startedAt, elapsedS: s.elapsedS, distanceKm: s.distanceKm, samples: s.samples, stats: s.stats, lapStarts });
     clearInProgress();
     this.rideInfo = null;

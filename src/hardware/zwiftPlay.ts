@@ -24,9 +24,13 @@ const SHIFT_DOWN_MASK = 0x100 | 0x200;
 const SHIFT_UP_MASK = 0x1000 | 0x2000;
 // Firmware 1 : sur la manette de gauche, les quatre boutons du pavé (haut, gauche, droite, bas) occupent les champs Y, Z, A, B.
 const FIELD_TOP_BUTTON = 2;
+const FIELD_LEFT_BUTTON = 3;
+const FIELD_RIGHT_BUTTON = 4;
 const FIELD_BOTTOM_BUTTON = 5;
 // Firmware 2 : masques de la carte de boutons commune.
+const ARROW_LEFT_MASK = 0x1;
 const ARROW_UP_MASK = 0x2;
+const ARROW_RIGHT_MASK = 0x4;
 const ARROW_DOWN_MASK = 0x8;
 const Y_MASK = 0x40;
 const RECONNECT_MS = 5000;
@@ -101,33 +105,38 @@ export interface PadButtons {
   up: boolean;
   /** Flèche du bas, manette de gauche. */
   down: boolean;
+  /** Flèches gauche et droite, manette de gauche. */
+  left: boolean;
+  right: boolean;
 }
 
-/** État de Y et des flèches haut et bas dans une trame, ou `null` si elle n'en parle pas. */
+/** État de Y et des quatre flèches dans une trame, ou `null` si elle n'en parle pas. */
 export function parsePadButtons(frame: Uint8Array): PadButtons | null {
   const fields = readVarintFields(frame.subarray(1));
   if (!fields) return null;
   if (frame[0] === PLAY_KEYPAD_FRAME) {
     const right = (fields.get(FIELD_RIGHT_PAD) ?? RIGHT_PAD) === RIGHT_PAD;
     const pressed = (field: number): boolean => (fields.get(field) ?? PRESSED) === PRESSED;
-    return right ? { y: pressed(FIELD_TOP_BUTTON), up: false, down: false } : { y: false, up: pressed(FIELD_TOP_BUTTON), down: pressed(FIELD_BOTTOM_BUTTON) };
+    return right
+      ? { y: pressed(FIELD_TOP_BUTTON), up: false, down: false, left: false, right: false }
+      : { y: false, up: pressed(FIELD_TOP_BUTTON), down: pressed(FIELD_BOTTOM_BUTTON), left: pressed(FIELD_LEFT_BUTTON), right: pressed(FIELD_RIGHT_BUTTON) };
   }
   if (frame[0] === RIDE_KEYPAD_FRAME) {
     const map = fields.get(FIELD_BUTTON_MAP);
     if (map === undefined) return null;
     const buttons = map % 0x10000;
     const pressed = (mask: number): boolean => (buttons & mask) !== mask;
-    return { y: pressed(Y_MASK), up: pressed(ARROW_UP_MASK), down: pressed(ARROW_DOWN_MASK) };
+    return { y: pressed(Y_MASK), up: pressed(ARROW_UP_MASK), down: pressed(ARROW_DOWN_MASK), left: pressed(ARROW_LEFT_MASK), right: pressed(ARROW_RIGHT_MASK) };
   }
   return null;
 }
 
-/** Verrouiller les watts (Y), les monter ou les descendre d'un watt (flèches). */
-export type ZwiftAction = 'lock' | 'powerUp' | 'powerDown';
+/** Verrouiller les watts (Y), les monter ou les descendre d'un watt (flèches haut et bas), changer de bloc de séance (gauche et droite). */
+export type ZwiftAction = 'lock' | 'powerUp' | 'powerDown' | 'prevStep' | 'nextStep';
 
 /** Un appui, pas un maintien : l'action part quand le bouton passe de relâché à enfoncé. */
 export class ActionDetector {
-  private held: PadButtons = { y: false, up: false, down: false };
+  private held: PadButtons = { y: false, up: false, down: false, left: false, right: false };
 
   update(frame: Uint8Array): ZwiftAction[] {
     const now = parsePadButtons(frame);
@@ -138,6 +147,8 @@ export class ActionDetector {
     if (now.y && !before.y) out.push('lock');
     if (now.up && !before.up) out.push('powerUp');
     if (now.down && !before.down) out.push('powerDown');
+    if (now.left && !before.left) out.push('prevStep');
+    if (now.right && !before.right) out.push('nextStep');
     return out;
   }
 }

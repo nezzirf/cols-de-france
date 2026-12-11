@@ -19,6 +19,10 @@ export interface GameState {
   distanceM: number;
   laps: number;
   startedAt: number;
+  /** Blocs de séance sautés ou refaits, en secondes. */
+  workoutShiftS?: number;
+  /** Début de chaque bloc roulé, en secondes de sortie. */
+  lapStartsS?: number[];
 }
 
 export interface SavedRide {

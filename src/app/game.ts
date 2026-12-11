@@ -79,6 +79,16 @@ export interface RideSnapshot {
   peloton: PelotonSnapshot | null;
   /** Puissance verrouillée (mode ERG hors séance), ou null quand la résistance suit la pente. */
   lockedW: number | null;
+  /** Moyennes du bloc de séance en cours, ou null hors séance. */
+  block: BlockAverages | null;
+}
+
+export interface BlockAverages {
+  powerW: number;
+  /** Moyenne sur les secondes où l'on pédale. */
+  cadenceRpm: number;
+  heartRateBpm: number | null;
+  speedKmh: number;
 }
 
 export interface WorkoutSnapshot {
@@ -102,7 +112,11 @@ export interface RideSummary {
   stats: RideStats;
   /** Instant du premier coup de pédale, en millisecondes. */
   startedAt: number;
+  /** Début de chaque bloc réellement roulé, en secondes de sortie : un tour par bloc dans le fichier. */
+  lapStarts?: number[];
 }
+
+const emptyBlock = () => ({ t: 0, power: 0, cadT: 0, cad: 0, hrT: 0, hr: 0, speed: 0 });
 
 export class Game {
   readonly physics: PhysicsEngine;
@@ -155,6 +169,11 @@ export class Game {
   private ergBiasW = 0;
   private sending = false;
   private sendAgain = false;
+  /** Avance (ou recul) du déroulé de la séance sur le chrono : on peut sauter un bloc ou revenir au précédent. */
+  private workoutShiftS = 0;
+  private stepIndex = -1;
+  private lapStartsS: number[] = [];
+  private block = emptyBlock();
   /** Distance parcourue par seconde de la sortie de référence, pour courir contre soi-même. */
   private reference: number[] | null = null;
   /** Facteur 0..1 appliqué à la pente envoyée au frein. */
@@ -281,6 +300,8 @@ export class Game {
       distanceM: this.physics.distanceM,
       laps: this.laps,
       startedAt: this.startedAt,
+      workoutShiftS: this.workoutShiftS,
+      lapStartsS: [...this.lapStartsS],
     };
   }
 
@@ -291,6 +312,10 @@ export class Game {
     this.maxPower = state.maxPowerW;
     this.laps = state.laps;
     this.startedAt = state.startedAt;
+    this.workoutShiftS = state.workoutShiftS ?? 0;
+    this.lapStartsS = state.lapStartsS ?? [];
+    // Le bloc en cours continue : ce n'est pas un nouveau tour.
+    this.stepIndex = this.currentStepIndex();
     this.samples = samples;
     this.nextSampleS = samples.length + 1;
     this.physics.distanceM = state.distanceM;
@@ -372,7 +397,7 @@ export class Game {
   private adjustErgBias(deltaW: number): void {
     this.ergBiasW = Math.max(-ERG_BIAS_MAX_W, Math.min(ERG_BIAS_MAX_W, this.ergBiasW + deltaW));
     this.lastTargetW = null;
-    const state = this.workout ? workoutStateAt(this.workout, this.elapsedS) : null;
+    const state = this.workout ? workoutStateAt(this.workout, this.workoutTime()) : null;
     const sign = this.ergBiasW > 0 ? '+' : '';
     this.onToast(`Consigne ${state ? this.ergTargetW(state.targetPct) : '--'} W (${sign}${this.ergBiasW} W)`);
     this.flush();
@@ -383,9 +408,78 @@ export class Game {
     return base > 0 ? Math.max(1, base + this.ergBiasW) : base;
   }
 
+  /** Temps écoulé dans le déroulé de la séance : le chrono, plus les blocs sautés (ou moins les blocs refaits). */
+  private workoutTime(): number {
+    return this.elapsedS + this.workoutShiftS;
+  }
+
+  private currentStepIndex(): number {
+    if (!this.workout) return -1;
+    const t = this.workoutTime();
+    return this.workout.findIndex((s) => t - s.startS < s.durationS);
+  }
+
+  /** Repère le passage à un autre bloc : il ouvre un nouveau tour et remet ses moyennes à zéro. */
+  private trackStep(): void {
+    if (!this.workout) return;
+    const index = this.currentStepIndex();
+    if (index === this.stepIndex) return;
+    this.stepIndex = index;
+    this.lapStartsS.push(this.elapsedS);
+    this.block = emptyBlock();
+  }
+
+  private addToBlock(dt: number, power: number): void {
+    if (!this.workout) return;
+    const b = this.block;
+    b.t += dt;
+    b.power += power * dt;
+    b.speed += this.physics.speedMps * dt;
+    if (this.data.cadenceRpm > 0) {
+      b.cadT += dt;
+      b.cad += this.data.cadenceRpm * dt;
+    }
+    if (this.data.bpm !== null && this.data.bpm > 0) {
+      b.hrT += dt;
+      b.hr += this.data.bpm * dt;
+    }
+  }
+
+  private blockAverages(): BlockAverages | null {
+    if (!this.workout) return null;
+    const b = this.block;
+    return {
+      powerW: b.t > 0 ? b.power / b.t : 0,
+      cadenceRpm: b.cadT > 0 ? b.cad / b.cadT : 0,
+      heartRateBpm: b.hrT > 0 ? b.hr / b.hrT : null,
+      speedKmh: b.t > 0 ? (b.speed / b.t) * 3.6 : 0,
+    };
+  }
+
+  /** Passe au bloc suivant (1) ou revient au précédent (-1) de la séance. */
+  skipStep(direction: 1 | -1): void {
+    if (!this.workout || this.finished) return;
+    const index = this.currentStepIndex();
+    if (index < 0) return;
+    const target = index + direction;
+    if (target >= this.workout.length) {
+      this.onToast('Dernier bloc : termine la séance avec le bouton de fin');
+      return;
+    }
+    const step = this.workout[Math.max(0, target)];
+    // Un millième de seconde dans le bloc visé : sans cela, l'arrondi peut laisser le chrono juste avant son début.
+    this.workoutShiftS = step.startS + 0.001 - this.elapsedS;
+    this.lastTargetW = null;
+    this.trackStep();
+    const what = step.free ? 'effort libre' : `${this.ergTargetW(step.fromPct)} W`;
+    const minutes = step.durationS >= 60 ? `${Math.round(step.durationS / 60)} min` : `${Math.round(step.durationS)} s`;
+    this.onToast(`${direction > 0 ? 'Bloc suivant' : 'Bloc précédent'} · ${Math.max(0, target) + 1}/${this.workout.length} · ${what} · ${minutes}`);
+    this.flush();
+  }
+
   /** Une séance est en cours et son palier actuel est un effort libre. */
   private inFreeStep(): boolean {
-    return this.workout !== null && workoutStateAt(this.workout, this.elapsedS)?.step.free === true;
+    return this.workout !== null && workoutStateAt(this.workout, this.workoutTime())?.step.free === true;
   }
 
   shift(delta: number): void {
@@ -471,6 +565,8 @@ export class Game {
       if (!this.autoPause.paused) {
         if (this.startedAt === 0) this.startedAt = Date.now();
         this.elapsedS += dt;
+        this.trackStep();
+        this.addToBlock(dt, power);
         this.energyJ += power * dt;
         this.maxPower = Math.max(this.maxPower, power);
       }
@@ -488,7 +584,7 @@ export class Game {
     }
     this.fireEvents(dist);
     if (now - this.lastSend >= TRAINER_PERIOD_MS) this.flush();
-    if (this.workout && this.elapsedS >= totalDuration(this.workout)) {
+    if (this.workout && this.workoutTime() >= totalDuration(this.workout)) {
       this.finish();
       return;
     }
@@ -550,7 +646,7 @@ export class Game {
 
   private async sendToTrainer(dist: number, now: number): Promise<void> {
     if (this.workout) {
-      const state = workoutStateAt(this.workout, this.elapsedS);
+      const state = workoutStateAt(this.workout, this.workoutTime());
       if (!state?.step.free) {
         this.freeAnnounced = false;
         // Fin de l'effort libre : le verrou tombe et l'ERG reprend normalement.
@@ -624,7 +720,7 @@ export class Game {
   }
 
   private async sendWorkoutTarget(): Promise<void> {
-    const state = workoutStateAt(this.workout!, this.elapsedS);
+    const state = workoutStateAt(this.workout!, this.workoutTime());
     if (!state) return;
     await this.sendTarget(this.ergTargetW(state.targetPct));
   }
@@ -647,13 +743,13 @@ export class Game {
 
   private workoutSnapshot(): WorkoutSnapshot | null {
     if (!this.workout) return null;
-    const state = workoutStateAt(this.workout, this.elapsedS);
+    const state = workoutStateAt(this.workout, this.workoutTime());
     const free = state?.step.free === true;
     return {
       free,
       targetW: state && !free ? this.ergTargetW(state.targetPct) : 0,
       stepLeftS: state ? state.stepLeftS : 0,
-      elapsedS: this.elapsedS,
+      elapsedS: this.workoutTime(),
       totalS: totalDuration(this.workout),
     };
   }
@@ -677,6 +773,7 @@ export class Game {
       samples: this.samples,
       stats: rideStats(this.samples, this.ftp),
       startedAt: this.startedAt || Date.now(),
+      lapStarts: this.workout ? [...this.lapStartsS] : undefined,
     };
   }
 
@@ -715,6 +812,7 @@ export class Game {
       zone: powerZone(this.shownPowerW, this.ftp),
       peloton: this.peloton || this.bots ? this.pelotonSnapshot(this.traveledM(dist)) : null,
       lockedW: this.lockedW,
+      block: this.blockAverages(),
     };
   }
 
