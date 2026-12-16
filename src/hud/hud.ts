@@ -63,7 +63,7 @@ export class Hud {
   private exploreInfo: HTMLElement | null = null;
   private slider: HTMLInputElement | null = null;
   private dragging = false;
-  private workout: { steps: WorkoutStep[]; chart: HTMLCanvasElement; target: HTMLElement; left: HTMLElement } | null = null;
+  private workout: { steps: WorkoutStep[]; chart: HTMLCanvasElement; target: HTMLElement; left: HTMLElement; total: HTMLElement } | null = null;
   private lockBox: HTMLElement;
   private lockMain: HTMLElement;
   private lockSteps: HTMLElement[];
@@ -236,6 +236,7 @@ export class Hud {
     if (this.workout && s.workout) {
       this.workout.target.textContent = s.workout.free ? 'Libre' : String(s.workout.targetW);
       this.workout.left.textContent = formatTime(Math.ceil(s.workout.stepLeftS));
+      this.workout.total.textContent = formatTime(Math.ceil(s.workout.totalS - s.workout.elapsedS));
       drawWorkout(this.workout.chart, this.workout.steps, { elapsedS: s.workout.elapsedS, line: 'rgba(255,255,255,0.5)' });
     }
   }
@@ -295,13 +296,14 @@ export class Hud {
     this.peloton.innerHTML = head + row('ahead', s.peloton.ahead) + row('behind', s.peloton.behind);
   }
 
-  /** Bandeau de séance : consigne, temps restant dans le bloc et déroulé complet. */
+  /** Bandeau de séance : consigne, temps restant dans le bloc et dans la séance, et déroulé complet. */
   showWorkout(steps: WorkoutStep[]): void {
     const box = document.createElement('section');
     box.className = 'hud-workout panel';
     box.innerHTML = `<div class="hud-workout-values">
         <div><b data-w="target">--</b><span>W cible</span></div>
-        <div><b data-w="left">--</b><span>Reste</span></div>
+        <div><b data-w="left">--</b><span>Reste bloc</span></div>
+        <div><b data-w="total">--</b><span>Reste séance</span></div>
       </div>
       <canvas aria-label="Déroulé de la séance"></canvas>`;
     this.el.appendChild(box);
@@ -312,6 +314,7 @@ export class Hud {
       chart: box.querySelector('canvas')!,
       target: box.querySelector('[data-w="target"]')!,
       left: box.querySelector('[data-w="left"]')!,
+      total: box.querySelector('[data-w="total"]')!,
     };
   }
 
